@@ -78,6 +78,18 @@ describe('validateImageFile', () => {
     expect(res.valid).toBe(false);
   });
 
+  it('rejects arbitrary bytes with an image extension and accepts signatures with missing MIME metadata', async () => {
+    const spoof = new File(['not an image'], 'spoof.jpg', { type: '' });
+    expect((await validateImageFile(spoof)).valid).toBe(false);
+
+    const realSignature = new File([
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    ], 'camera-export.bin', { type: '' });
+    const result = await validateImageFile(realSignature);
+    expect(result.valid).toBe(true);
+    expect(result.mimeType).toBe('image/png');
+  });
+
   it('explains HEIC browser limitation clearly', async () => {
     const heic = new File([new Uint8Array([1, 2, 3, 4])], 'iphone.heic', {
       type: 'image/heic',
@@ -110,5 +122,12 @@ describe('extractPhotoExifDate', () => {
     const exif = await extractPhotoExifDate(corrupt);
     expect(exif.takenDate).toBeNull();
     expect(exif.status).not.toBe('found');
+  });
+
+  it('rejects invalid time components and trailing garbage in EXIF dates', async () => {
+    const invalidTime = buildJpegWithExifDate('2025:09:14 29:70:99');
+    const trailing = buildJpegWithExifDate('2025:09:14 07:30:15garbage');
+    expect((await extractPhotoExifDate(invalidTime)).status).toBe('invalid');
+    expect((await extractPhotoExifDate(trailing)).status).toBe('invalid');
   });
 });

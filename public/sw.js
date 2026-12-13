@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'physique-shell-v3';
+const CACHE_VERSION = 'physique-shell-v5';
 const CORE_SHELL_URLS = [
   '/',
   '/index.html',
@@ -10,24 +10,12 @@ const CORE_SHELL_URLS = [
   '/icons/apple-touch-icon.png',
 ];
 
-function isPrivateOrApiRequest(request, url) {
-  // Never intercept or cache cross-origin calls (Supabase Auth, PostgREST, Storage signed URLs, etc.)
+function isNonShellOrExternalRequest(request, url) {
+  // Strictly cache/serve same-origin static GET shell requests only
   if (url.origin !== self.location.origin) {
     return true;
   }
   if (request.method !== 'GET') {
-    return true;
-  }
-  if (request.headers.has('authorization') || request.headers.has('apikey')) {
-    return true;
-  }
-  const path = url.pathname.toLowerCase();
-  if (
-    path.includes('/auth/') ||
-    path.includes('/rest/') ||
-    path.includes('/storage/') ||
-    url.search.includes('token=')
-  ) {
     return true;
   }
   return false;
@@ -49,6 +37,19 @@ self.addEventListener('install', (event) => {
     (async () => {
       const cache = await caches.open(CACHE_VERSION);
       await cache.addAll(CORE_SHELL_URLS);
+
+      try {
+        const manifestRes = await fetch('/precache-manifest.json', { cache: 'no-store' });
+        if (manifestRes && manifestRes.ok) {
+          const manifestAssets = await manifestRes.json();
+          if (Array.isArray(manifestAssets) && manifestAssets.length > 0) {
+            await cache.addAll(manifestAssets);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to extracting asset tags from /index.html below
+      }
 
       try {
         const htmlRes = await fetch('/index.html', { cache: 'no-store' });
@@ -92,7 +93,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  if (isPrivateOrApiRequest(request, url)) {
+  if (isNonShellOrExternalRequest(request, url)) {
     return;
   }
 

@@ -11,7 +11,7 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react';
-import type { NavTab, ProgressPhoto, StorageMode } from '../types/physique';
+import type { NavTab, ProgressPhoto } from '../types/physique';
 import { computeProgressAnalytics } from '../utils/analytics';
 import {
   daysBetweenCalendarDates,
@@ -23,7 +23,6 @@ import { PhotoThumbnail } from './PhotoThumbnail';
 
 interface DashboardViewProps {
   photos: ProgressPhoto[];
-  storageMode: StorageMode;
   isInstallable?: boolean;
   onPromptInstall?: () => Promise<void> | void;
   onOpenUpload: () => void;
@@ -34,7 +33,6 @@ interface DashboardViewProps {
 
 export function DashboardView({
   photos,
-  storageMode,
   isInstallable = false,
   onPromptInstall,
   onOpenUpload,
@@ -123,24 +121,22 @@ export function DashboardView({
         </div>
       )}
 
-      {/* Subtle Local Vault notice when Supabase env vars aren't configured */}
-      {storageMode === 'local' && (
-        <div className="flex flex-col justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#111114] px-4 py-3 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-2.5 text-xs text-zinc-300">
-            <Database className="h-4 w-4 shrink-0 text-[#22E58A]" />
-            <span>
-              <strong className="font-medium text-white">Local Private Vault</strong> active (device IndexedDB).
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('settings')}
-            className="self-start text-xs font-medium text-[#22E58A] transition hover:underline sm:self-auto"
-          >
-            Supabase settings →
-          </button>
+      {/* On-Device Private Vault notice */}
+      <div className="flex flex-col justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#111114] px-4 py-3 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-2.5 text-xs text-zinc-300">
+          <Database className="h-4 w-4 shrink-0 text-[#22E58A]" />
+          <span>
+            <strong className="font-medium text-white">On-Device Private Vault</strong> — photos stored offline in browser IndexedDB.
+          </span>
         </div>
-      )}
+        <button
+          type="button"
+          onClick={() => onNavigate('settings')}
+          className="self-start text-xs font-medium text-[#22E58A] transition hover:underline sm:self-auto"
+        >
+          Storage & backup →
+        </button>
+      </div>
 
       {/* Empty State or Mobile-First Hero & Stats */}
       {analytics.totalPhotos === 0 ? (

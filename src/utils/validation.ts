@@ -98,12 +98,12 @@ export async function validateImageFile(file: File): Promise<ImageValidationResu
     ? (file.type as AcceptedMimeType)
     : EXTENSION_TO_MIME[ext] ?? null;
 
-  const resolvedMime = signatureMime ?? declaredMime;
+  const resolvedMime = signatureMime;
   if (!resolvedMime) {
     return {
       valid: false,
       mimeType: null,
-      error: 'Unsupported file format. Accepted formats: JPEG, PNG, WebP, and AVIF.',
+      error: 'File contents are not a recognized JPEG, PNG, WebP, or AVIF image.',
     };
   }
 
@@ -119,7 +119,7 @@ export async function validateImageFile(file: File): Promise<ImageValidationResu
 }
 
 export function getExtensionForMime(mimeType: string, fallbackFilename?: string): string {
-  if (mimeType in MIME_TO_EXTENSION) {
+  if (Object.prototype.hasOwnProperty.call(MIME_TO_EXTENSION, mimeType)) {
     return MIME_TO_EXTENSION[mimeType as AcceptedMimeType];
   }
   const ext = fallbackFilename?.split('.').pop()?.toLowerCase();
@@ -140,7 +140,8 @@ export async function readImageDimensions(
         resolve(dims);
       };
 
-      const timer = setTimeout(() => finish({ width: null, height: null }), 1500);
+      // Give large camera originals time to decode on slower mobile devices.
+      const timer = setTimeout(() => finish({ width: null, height: null }), 10000);
       const img = new Image();
       img.onload = () => {
         finish({

@@ -90,7 +90,14 @@ function createMemoryRepository(initialPhotos: ProgressPhoto[] = []): PhysiqueRe
       return settings;
     },
     async getAccountInfo(): Promise<AccountInfo> {
-      return { mode: 'local', email: null, userId: 'local-user' };
+      return {
+        mode: 'local',
+        storageLabel: 'On-Device IndexedDB Vault',
+        userId: 'local-user',
+        isPersistentStorageGranted: true,
+        usageBytes: 50000,
+        quotaBytes: 100000000,
+      };
     },
   };
 }
@@ -144,7 +151,6 @@ describe('Physique core feature workflows', () => {
     render(
       <DashboardView
         photos={SAMPLE_PHOTOS}
-        storageMode="local"
         onOpenUpload={vi.fn()}
         onNavigate={vi.fn()}
         onSelectPhoto={vi.fn()}
@@ -288,6 +294,8 @@ describe('Physique core feature workflows', () => {
     expect(manifest.totalPhotos).toBe(2);
     expect(Object.keys(loadedZip.files)).toContain('photos/2026-09-12_Front_p-1.jpg');
     expect(Object.keys(loadedZip.files)).toContain('photos/2026-12-12_Back_p-2.png');
+    expect(await loadedZip.file('photos/2026-09-12_Front_p-1.jpg')!.async('uint8array'))
+      .toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
 
     // Verify Settings default category and typed DELETE confirmation
     const onUpdateSettings = vi.fn(async () => {});
@@ -296,7 +304,14 @@ describe('Physique core feature workflows', () => {
       <SettingsView
         photos={SAMPLE_PHOTOS}
         settings={{ defaultCategory: 'Front' }}
-        accountInfo={{ mode: 'local', email: null, userId: 'local-user' }}
+        accountInfo={{
+          mode: 'local',
+          storageLabel: 'On-Device IndexedDB Vault',
+          userId: 'local-user',
+          isPersistentStorageGranted: true,
+          usageBytes: 50000,
+          quotaBytes: 100000000,
+        }}
         repository={repo}
         onUpdateSettings={onUpdateSettings}
         onDeletePhoto={vi.fn(async () => {})}
@@ -319,5 +334,47 @@ describe('Physique core feature workflows', () => {
     expect(eraseBtn).not.toBeDisabled();
     fireEvent.click(eraseBtn);
     await waitFor(() => expect(onDeleteAllData).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps same-date photos with colliding short ID prefixes as separate ZIP entries', async () => {
+    const collidingPhotos = [
+      { ...SAMPLE_PHOTOS[0], id: '12345678-first', takenDate: '2026-09-12', category: 'Front' as const },
+      { ...SAMPLE_PHOTOS[0], id: '12345678-second', takenDate: '2026-09-12', category: 'Front' as const },
+    ];
+    const repo = createMemoryRepository(collidingPhotos);
+    await exportAllPhotosArchive(collidingPhotos, repo);
+    const zipArg = (URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as Blob;
+    const loadedZip = await JSZip.loadAsync(await zipArg.arrayBuffer());
+    expect(loadedZip.file('photos/2026-09-12_Front_12345678-first.jpg')).not.toBeNull();
+    expect(loadedZip.file('photos/2026-09-12_Front_12345678-second.jpg')).not.toBeNull();
+    const manifest = JSON.parse(await loadedZip.file('manifest.json')!.async('string'));
+    expect(manifest.photos).toHaveLength(2);
+  });
+
+  it('streams ZIP chunks to a save-file handle when the browser supports it', async () => {
+    const chunks: Uint8Array[] = [];
+    const createWritable = vi.fn(async () => ({
+      write: vi.fn(async (chunk: Uint8Array) => { chunks.push(chunk); }),
+      close: vi.fn(async () => {}),
+      abort: vi.fn(async () => {}),
+    }));
+    const picker = vi.fn(async () => ({ createWritable }));
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      value: picker,
+      configurable: true,
+    });
+    try {
+      const repo = createMemoryRepository(SAMPLE_PHOTOS);
+      const result = await exportAllPhotosArchive(SAMPLE_PHOTOS, repo);
+      expect(result.count).toBe(2);
+      expect(picker).toHaveBeenCalledTimes(1);
+      expect(createWritable).toHaveBeenCalledTimes(1);
+      const archive = new Blob(chunks as BlobPart[]);
+      const loadedZip = await JSZip.loadAsync(await archive.arrayBuffer());
+      expect(await loadedZip.file('photos/2026-09-12_Front_p-1.jpg')!.async('uint8array'))
+        .toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+    } finally {
+      delete (window as Window & { showSaveFilePicker?: unknown }).showSaveFilePicker;
+    }
   });
 });

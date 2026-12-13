@@ -8,12 +8,11 @@ import {
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
-import type { NavTab, StorageMode } from '../types/physique';
+import type { NavTab } from '../types/physique';
 
 interface AppShellProps {
   activeTab: NavTab;
   photoCount: number;
-  storageMode: StorageMode;
   isOnline?: boolean;
   onNavigate: (tab: NavTab) => void;
   onOpenUpload: () => void;
@@ -35,7 +34,6 @@ const NAV_ITEMS: Array<{
 export function AppShell({
   activeTab,
   photoCount,
-  storageMode,
   isOnline = true,
   onNavigate,
   onOpenUpload,
@@ -103,9 +101,7 @@ export function AppShell({
         <div className="border-t border-white/[0.07] px-4 py-3.5">
           <div className="flex items-center gap-2 text-[11px] text-zinc-500">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#22E58A]" />
-            <span className="truncate">
-              {storageMode === 'supabase' ? 'Private Cloud RLS' : 'Local Private Vault'}
-            </span>
+            <span className="truncate">On-Device Private Vault</span>
           </div>
         </div>
       </aside>
@@ -150,7 +146,7 @@ export function AppShell({
             <div className="flex items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-200">
               <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-300" />
               <span>
-                You are offline. App shell is available; cloud photo sync requires a network connection.
+                Offline mode active — all photos, comparisons, and exports stay available on this device.
               </span>
             </div>
           </div>

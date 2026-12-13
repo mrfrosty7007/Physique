@@ -34,7 +34,7 @@ function parseExifDateCandidate(
     const trimmed = value.trim();
     // Matches EXIF format "YYYY:MM:DD HH:MM:SS" or ISO "YYYY-MM-DDTHH:MM:SS"
     const match = trimmed.match(
-      /^(\d{4})[:-](\d{2})[:-](\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/
+      /^(\d{4})[:-](\d{2})[:-](\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?$/
     );
     if (!match) return null;
 
@@ -49,6 +49,10 @@ function parseExifDateCandidate(
       match[4] && match[5]
         ? `${pad2(Number(match[4]))}:${pad2(Number(match[5]))}:${pad2(Number(match[6] ?? 0))}`
         : null;
+    if (time) {
+      const [hour, minute, second] = time.split(':').map(Number);
+      if (hour > 23 || minute > 59 || second > 59) return null;
+    }
     return { date, time };
   }
 
@@ -75,6 +79,9 @@ export async function extractPhotoExifDate(file: File): Promise<ExifDateExtracti
       pick: ['DateTimeOriginal', 'DateTimeDigitized', 'CreateDate'],
       tiff: true,
       exif: true,
+      // Keep EXIF timestamps as raw strings so invalid clock values cannot be
+      // silently normalized by JavaScript Date parsing.
+      reviveValues: false,
       xmp: false,
       icc: false,
       iptc: false,

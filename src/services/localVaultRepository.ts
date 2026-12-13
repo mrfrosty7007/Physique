@@ -21,9 +21,49 @@ const DEFAULT_SETTINGS: UserSettings = {
   defaultCategory: 'Front',
 };
 
+export function normalizeIndexedDbError(error: unknown, fallbackMessage: string): Error {
+  if (error instanceof Error) {
+    const domName = error.name;
+    if (domName === 'QuotaExceededError' || domName === 'NS_ERROR_DOM_QUOTA_REACHED') {
+      return new Error(
+        'Browser storage quota exceeded. Export a backup archive in Settings and delete older photos or free device space before adding more photos.'
+      );
+    }
+    if (domName === 'SecurityError' || domName === 'InvalidStateError') {
+      return new Error(
+        'Local IndexedDB storage is unavailable or restricted in this browsing mode. Allow site storage permissions or exit private browsing.'
+      );
+    }
+    if (domName === 'VersionError') {
+      return new Error(
+        'Local database schema version mismatch. Close other open tabs of Physique and reload the page.'
+      );
+    }
+    if (error.message && error.message.trim().length > 0) {
+      return error;
+    }
+  }
+  return new Error(fallbackMessage);
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    if (typeof indexedDB === 'undefined' || indexedDB === null) {
+      reject(
+        new Error(
+          'IndexedDB local storage is unavailable in this browser. Enable site storage or use a modern browser.'
+        )
+      );
+      return;
+    }
+
+    let request: IDBOpenDBRequest;
+    try {
+      request = indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (error) {
+      reject(normalizeIndexedDbError(error, 'Failed to open local IndexedDB vault.'));
+      return;
+    }
 
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -38,29 +78,68 @@ function openDatabase(): Promise<IDBDatabase> {
       }
     };
 
+    request.onblocked = () => {
+      reject(
+        new Error(
+          'Local database is blocked by another open tab. Close duplicate Physique tabs and try again.'
+        )
+      );
+    };
+
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Failed to open local database.'));
+    request.onerror = () =>
+      reject(normalizeIndexedDbError(request.error, 'Failed to open local database.'));
   });
 }
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed.'));
+    request.onerror = () =>
+      reject(normalizeIndexedDbError(request.error, 'IndexedDB request failed.'));
   });
 }
 
 function transactionDone(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed.'));
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted.'));
+    tx.onerror = () =>
+      reject(normalizeIndexedDbError(tx.error, 'IndexedDB transaction failed.'));
+    tx.onabort = () =>
+      reject(normalizeIndexedDbError(tx.error, 'IndexedDB transaction aborted.'));
   });
 }
 
 export class LocalVaultRepository implements PhysiqueRepository {
   readonly mode = 'local' as const;
   private readonly objectUrlCache = new Map<string, string>();
+  private persistencePromise: Promise<boolean | null> | null = null;
+
+  private ensurePersistentStorage(): Promise<boolean | null> {
+    if (this.persistencePromise) {
+      return this.persistencePromise;
+    }
+
+    this.persistencePromise = (async () => {
+      if (typeof navigator === 'undefined' || !navigator.storage) {
+        return null;
+      }
+      try {
+        if (typeof navigator.storage.persisted === 'function') {
+          const alreadyPersisted = await navigator.storage.persisted();
+          if (alreadyPersisted) return true;
+        }
+        if (typeof navigator.storage.persist === 'function') {
+          return await navigator.storage.persist();
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    })();
+
+    return this.persistencePromise;
+  }
 
   private getOrCreateObjectUrl(id: string, blob: Blob): string {
     const existing = this.objectUrlCache.get(id);
@@ -79,6 +158,7 @@ export class LocalVaultRepository implements PhysiqueRepository {
   }
 
   async listPhotos(): Promise<ProgressPhoto[]> {
+    void this.ensurePersistentStorage();
     const db = await openDatabase();
     try {
       const tx = db.transaction([PHOTOS_STORE, BLOBS_STORE], 'readonly');
@@ -106,7 +186,10 @@ export class LocalVaultRepository implements PhysiqueRepository {
   async uploadPhoto(input: CreatePhotoInput): Promise<ProgressPhoto> {
     const id = crypto.randomUUID();
     const nowIso = new Date().toISOString();
-    const ext = getExtensionForMime(input.file.type, input.file.name);
+    const ext = getExtensionForMime(
+      input.validatedMimeType || input.file.type,
+      input.file.name
+    );
     const storagePath = `local/${id}.${ext}`;
 
     const record: ProgressPhoto = {
@@ -119,7 +202,7 @@ export class LocalVaultRepository implements PhysiqueRepository {
       category: input.category,
       notes: input.notes.trim(),
       originalFilename: input.file.name,
-      mimeType: input.file.type || `image/${ext}`,
+      mimeType: input.validatedMimeType || input.file.type || `image/${ext}`,
       fileSize: input.file.size,
       contentHash: input.contentHash ?? null,
       width: input.width,
@@ -128,6 +211,7 @@ export class LocalVaultRepository implements PhysiqueRepository {
       updatedAt: nowIso,
     };
 
+    void this.ensurePersistentStorage();
     const db = await openDatabase();
     try {
       const tx = db.transaction([PHOTOS_STORE, BLOBS_STORE], 'readwrite');
@@ -138,6 +222,11 @@ export class LocalVaultRepository implements PhysiqueRepository {
           (item) => item.contentHash && item.contentHash === record.contentHash
         );
         if (duplicate) {
+          try {
+            tx.abort();
+          } catch {
+            // Ignore abort errors when transaction already closing
+          }
           throw new Error(
             `"${input.file.name}" is already stored on ${duplicate.takenDate}. Duplicate uploads are skipped.`
           );
@@ -147,6 +236,8 @@ export class LocalVaultRepository implements PhysiqueRepository {
       // Store raw untouched File/Blob directly with zero recompression
       tx.objectStore(BLOBS_STORE).put(input.file, id);
       await transactionDone(tx);
+    } catch (error) {
+      throw normalizeIndexedDbError(error, 'Failed to store photo in local IndexedDB vault.');
     } finally {
       db.close();
     }
@@ -267,10 +358,27 @@ export class LocalVaultRepository implements PhysiqueRepository {
   }
 
   async getAccountInfo(): Promise<AccountInfo> {
+    const isPersistentStorageGranted = await this.ensurePersistentStorage();
+    let usageBytes: number | null = null;
+    let quotaBytes: number | null = null;
+
+    if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+      try {
+        const estimate = await navigator.storage.estimate();
+        usageBytes = typeof estimate.usage === 'number' ? estimate.usage : null;
+        quotaBytes = typeof estimate.quota === 'number' ? estimate.quota : null;
+      } catch {
+        // StorageManager.estimate() is optional across browsers
+      }
+    }
+
     return {
       mode: 'local',
-      email: null,
+      storageLabel: 'On-Device IndexedDB Vault',
       userId: LOCAL_USER_ID,
+      isPersistentStorageGranted,
+      usageBytes,
+      quotaBytes,
     };
   }
 }

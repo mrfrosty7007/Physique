@@ -26,6 +26,7 @@ import {
 } from '../utils/date';
 import { CategoryBadge } from './CategoryBadge';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 
 interface PhotoDetailModalProps {
   photo: ProgressPhoto | null;
@@ -58,6 +59,7 @@ export function PhotoDetailModal({
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(photo !== null);
 
   const currentIndex = photo
     ? allPhotos.findIndex((item) => item.id === photo.id)
@@ -167,6 +169,8 @@ export function PhotoDetailModal({
   return (
     <>
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md lg:p-6"
         role="dialog"
         aria-modal="true"

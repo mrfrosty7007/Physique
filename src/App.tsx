@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Session } from '@supabase/supabase-js';
 import { AlertCircle, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
 import { AppShell } from './components/AppShell';
-import { AuthScreen } from './components/AuthScreen';
 import { CompareView } from './components/CompareView';
 import { DashboardView } from './components/DashboardView';
 import { PhotoDetailModal } from './components/PhotoDetailModal';
@@ -10,10 +8,8 @@ import { PhotoUploadModal } from './components/PhotoUploadModal';
 import { SettingsView } from './components/SettingsView';
 import { TimelineView } from './components/TimelineView';
 import { usePwaStatus } from './hooks/usePwaStatus';
-import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { LocalVaultRepository } from './services/localVaultRepository';
 import { sortPhotosChronologically, type PhysiqueRepository } from './services/repository';
-import { SupabaseRepository } from './services/supabaseRepository';
 import { parseRouteFromPathname, pathnameForTab } from './utils/routing';
 import type {
   AccountInfo,
@@ -26,15 +22,7 @@ import type {
 
 export function App() {
   const pwaStatus = usePwaStatus();
-  const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
-
-  const repository: PhysiqueRepository = useMemo(() => {
-    if (isSupabaseConfigured && supabase) {
-      return new SupabaseRepository(supabase);
-    }
-    return new LocalVaultRepository();
-  }, []);
+  const repository: PhysiqueRepository = useMemo(() => new LocalVaultRepository(), []);
 
   const [activeTab, setActiveTab] = useState<NavTab>(() =>
     typeof window !== 'undefined'
@@ -45,8 +33,11 @@ export function App() {
   const [settings, setSettings] = useState<UserSettings>({ defaultCategory: 'Front' });
   const [accountInfo, setAccountInfo] = useState<AccountInfo>({
     mode: repository.mode,
-    email: null,
+    storageLabel: 'On-Device IndexedDB Vault',
     userId: '',
+    isPersistentStorageGranted: null,
+    usageBytes: null,
+    quotaBytes: null,
   });
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -85,38 +76,7 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Listen to Supabase auth changes if configured
-  useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      setAuthReady(true);
-      return;
-    }
-
-    let mounted = true;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      setSession(data.session);
-      setAuthReady(true);
-    });
-
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!mounted) return;
-      setSession(nextSession);
-      setAuthReady(true);
-    });
-
-    return () => {
-      mounted = false;
-      subscription.subscription.unsubscribe();
-    };
-  }, []);
-
   const loadAppData = useCallback(async () => {
-    if (isSupabaseConfigured && !session) {
-      setIsLoadingData(false);
-      return;
-    }
-
     setIsLoadingData(true);
     setLoadError(null);
     try {
@@ -137,21 +97,29 @@ export function App() {
     } finally {
       setIsLoadingData(false);
     }
-  }, [repository, session]);
+  }, [repository]);
 
   useEffect(() => {
-    if (authReady) {
-      void loadAppData();
+    void loadAppData();
+  }, [loadAppData]);
+
+  const refreshAccountInfo = useCallback(async () => {
+    try {
+      const nextInfo = await repository.getAccountInfo();
+      setAccountInfo(nextInfo);
+    } catch {
+      // Non-fatal quota readout error
     }
-  }, [authReady, loadAppData]);
+  }, [repository]);
 
   const handleUploadSingle = useCallback(
     async (item: CreatePhotoInput) => {
       const saved = await repository.uploadPhoto(item);
       setPhotos((prev) => sortPhotosChronologically([...prev, saved]));
+      void refreshAccountInfo();
       showToast('Progress photo saved in original quality.');
     },
-    [repository, showToast]
+    [repository, refreshAccountInfo, showToast]
   );
 
   const handleUploadBatch = useCallback(
@@ -167,13 +135,14 @@ export function App() {
       }
 
       setPhotos((prev) => sortPhotosChronologically([...prev, ...uploaded]));
+      void refreshAccountInfo();
       showToast(
         uploaded.length === 1
           ? 'Progress photo saved in original quality.'
           : `${uploaded.length} progress photos saved.`
       );
     },
-    [repository, showToast]
+    [repository, refreshAccountInfo, showToast]
   );
 
   const handleSaveEdit = useCallback(
@@ -196,9 +165,10 @@ export function App() {
       setSelectedPhotoId((prev) => (prev === id ? null : prev));
       setCompareBeforeId((prev) => (prev === id ? null : prev));
       setCompareAfterId((prev) => (prev === id ? null : prev));
+      void refreshAccountInfo();
       showToast('Photo deleted.');
     },
-    [repository, showToast]
+    [repository, refreshAccountInfo, showToast]
   );
 
   const handleDeleteAllData = useCallback(async () => {
@@ -208,8 +178,9 @@ export function App() {
     setSelectedPhotoId(null);
     setCompareBeforeId(null);
     setCompareAfterId(null);
+    void refreshAccountInfo();
     showToast('All progress data deleted.');
-  }, [repository, showToast]);
+  }, [repository, refreshAccountInfo, showToast]);
 
   const handleUpdateSettings = useCallback(
     async (next: UserSettings) => {
@@ -218,20 +189,6 @@ export function App() {
     },
     [repository]
   );
-
-  const handleSignOut = useCallback(async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    if (repository instanceof SupabaseRepository) {
-      repository.clearCache();
-    }
-    setPhotos([]);
-    setSettings({ defaultCategory: 'Front' });
-    setSelectedPhotoId(null);
-    setCompareBeforeId(null);
-    setCompareAfterId(null);
-    navigateToTab('dashboard');
-  }, [repository, navigateToTab]);
 
   const handleCompareWithPhoto = useCallback(
     (target: ProgressPhoto) => {
@@ -269,23 +226,10 @@ export function App() {
 
   const firstPhotoDate = photos.length > 0 ? photos[0].takenDate : null;
 
-  if (!authReady) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#09090B]">
-        <Loader2 className="h-6 w-6 animate-spin text-[#22E58A]" />
-      </div>
-    );
-  }
-
-  if (isSupabaseConfigured && !session) {
-    return <AuthScreen />;
-  }
-
   return (
     <AppShell
       activeTab={activeTab}
       photoCount={photos.length}
-      storageMode={accountInfo.mode}
       isOnline={pwaStatus.isOnline}
       onNavigate={navigateToTab}
       onOpenUpload={() => {
@@ -323,7 +267,6 @@ export function App() {
           {activeTab === 'dashboard' && (
             <DashboardView
               photos={photos}
-              storageMode={accountInfo.mode}
               isInstallable={pwaStatus.isInstallable}
               onPromptInstall={() => void pwaStatus.promptInstall()}
               onOpenUpload={() => setIsUploadOpen(true)}
@@ -364,7 +307,6 @@ export function App() {
               onUpdateSettings={handleUpdateSettings}
               onDeletePhoto={handleDeletePhoto}
               onDeleteAllData={handleDeleteAllData}
-              onSignOut={isSupabaseConfigured ? handleSignOut : undefined}
             />
           )}
         </>

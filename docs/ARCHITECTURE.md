@@ -2,7 +2,7 @@
 
 ## 1. System Architecture
 
-Physique is a privacy-first gym progress tracker built with React, TypeScript, Tailwind CSS, and Supabase (PostgreSQL + Private Storage + Auth).
+Physique is a 100% local-first, privacy-focused gym progress tracker PWA built with React, TypeScript, Tailwind CSS, and browser IndexedDB.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -19,19 +19,19 @@ Physique is a privacy-first gym progress tracker built with React, TypeScript, T
                                 │
 ┌───────────────────────────────▼─────────────────────────────────────────┐
 │                     Repository Abstraction (DataLayer)                  │
-├─────────────────────────────────┬───────────────────────────────────────┤
-│   SupabaseRepository (Primary)  │   LocalVaultRepository (Fallback)     │
-│   • Supabase Auth (JWT session) │   • IndexedDB (original Blob + meta)  │
-│   • Postgres `progress_photos`  │   • Runs automatically when `.env`    │
-│   • Postgres `user_settings`    │     Supabase credentials are unset    │
-│   • Private Bucket + Signed URL │                                       │
-└─────────────────────────────────┴───────────────────────────────────────┘
+├─────────────────────────────────────────────────────────────────────────┤
+│                    LocalVaultRepository (IndexedDB)                     │
+│  • `photos` store: metadata, calendar dates, categories, SHA-256 hash   │
+│  • `blobs` store: original untouched `File`/`Blob` binary data          │
+│  • `settings` store: default photo category preference                  │
+│  • Zero cloud backends, accounts, or external API calls                 │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## 2. Core Data Principles
 
 ### Original Image Preservation
-- Uploaded `File` objects are transmitted and persisted as raw untouched binary objects (`Blob` / Supabase Storage binary) with original `mime_type`, `file_size`, and dimensions (`width` × `height`).
+- Uploaded `File` objects are persisted in IndexedDB as raw untouched binary objects (`Blob`) with original `mime_type`, `file_size`, and dimensions (`width` × `height`).
 - No client-side canvas re-encoding or lossy downscaling is performed before storage.
 
 ### Strict Date Handling (No Silent Today Assumption)
@@ -41,6 +41,6 @@ Physique is a privacy-first gym progress tracker built with React, TypeScript, T
 - If an image contains no usable EXIF date, `takenDate` remains empty (`null`) and the upload queue requires explicit user date selection before submission.
 
 ### Privacy & Security Model
-- Supabase Storage bucket `progress-photos` is configured as `public = false`.
-- Row Level Security (RLS) restricts `progress_photos`, `user_settings`, and `storage.objects` exclusively to `auth.uid() = user_id` / `(storage.foldername(name))[1] = auth.uid()::text`.
-- Images are viewed exclusively via short-lived signed URLs (`createSignedUrl`) with in-memory TTL caching.
+- Zero external servers, zero telemetry, and zero authentication: all images and metadata remain exclusively inside the local device browser origin (`physique-local-vault-v1`).
+- SHA-256 content hashes prevent duplicate uploads cleanly before persisting blobs.
+- Full-resolution `.zip` exports (`exportAllPhotosArchive`) bundle all original untouched binaries alongside `manifest.json` offline.

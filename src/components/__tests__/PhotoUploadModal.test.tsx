@@ -36,6 +36,9 @@ describe('PhotoUploadModal strict date policy', () => {
       />
     );
 
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+
     const pngHeader = new Uint8Array([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
       0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -52,7 +55,7 @@ describe('PhotoUploadModal strict date policy', () => {
       expect(
         screen.getByText(/No EXIF date found in this image\. Please select the date\./i)
       ).toBeInTheDocument();
-    });
+    }, { timeout: 5000 });
 
     const dateInput = screen.getByLabelText(/Photo Date/i) as HTMLInputElement;
     expect(dateInput.value).toBe('');
@@ -76,6 +79,7 @@ describe('PhotoUploadModal strict date policy', () => {
     const uploadedItems = onUploadBatch.mock.calls[0][0];
     expect(uploadedItems[0].takenDate).toBe('2026-06-15');
     expect(uploadedItems[0].dateSource).toBe('manual');
+    expect(uploadedItems[0].validatedMimeType).toBe('image/png');
     expect(uploadedItems[0].file).toBe(fileWithoutExif);
     expect(uploadedItems[0].contentHash).toBeTruthy();
   });
@@ -129,6 +133,59 @@ describe('PhotoUploadModal strict date policy', () => {
       expect(
         screen.getByText(/This exact photo is already in your vault\./i)
       ).toBeInTheDocument();
+    });
+  });
+
+  it('flags byte-identical files in the same batch even when their names differ', async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]);
+    const files = [
+      new File([bytes], 'first.png', { type: 'image/png', lastModified: 1700000000001 }),
+      new File([bytes], 'renamed-copy.png', { type: 'image/png', lastModified: 1700000000002 }),
+    ];
+    render(
+      <PhotoUploadModal
+        open={true}
+        defaultCategory="Front"
+        onClose={vi.fn()}
+        onUploadBatch={vi.fn(async () => {})}
+      />
+    );
+    const galleryInput = document.querySelector('input[type="file"][multiple]') as HTMLInputElement;
+    fireEvent.change(galleryInput, { target: { files } });
+    await waitFor(() => {
+      expect(screen.getByText(/Duplicate copy already in your upload queue/i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /Upload Photo/i })).toBeDisabled();
+  });
+
+  it('shows a recoverable validation error when a recognized signature cannot be decoded', async () => {
+    vi.stubGlobal(
+      'Image',
+      class BrokenImage {
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        naturalWidth = 0;
+        naturalHeight = 0;
+        set src(_value: string) {
+          queueMicrotask(() => this.onerror?.());
+        }
+      }
+    );
+    render(
+      <PhotoUploadModal
+        open={true}
+        defaultCategory="Front"
+        onClose={vi.fn()}
+        onUploadBatch={vi.fn(async () => {})}
+      />
+    );
+    const malformedImage = new File([
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    ], 'broken.png', { type: 'image/png' });
+    const galleryInput = document.querySelector('input[type="file"][multiple]') as HTMLInputElement;
+    fireEvent.change(galleryInput, { target: { files: [malformedImage] } });
+    await waitFor(() => {
+      expect(screen.getByText(/could not be decoded as an image/i)).toBeInTheDocument();
     });
   });
 

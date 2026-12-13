@@ -2,6 +2,9 @@
 node_modules/
 dist/
 .vercel/
+*.jks
+*.keystore
+*.b64
 
 # Environment & Secrets (NEVER commit)
 .env

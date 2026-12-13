@@ -9,7 +9,7 @@ export const PHOTO_CATEGORIES: readonly PhotoCategory[] = [
 
 export type DateSource = 'exif' | 'manual';
 
-export type StorageMode = 'supabase' | 'local';
+export type StorageMode = 'local';
 
 export type NavTab = 'dashboard' | 'timeline' | 'compare' | 'settings';
 
@@ -35,6 +35,8 @@ export interface ProgressPhoto {
 
 export interface CreatePhotoInput {
   file: File;
+  /** MIME type resolved from the file signature during validation. */
+  validatedMimeType?: string;
   takenDate: string; // YYYY-MM-DD
   takenTime: string | null;
   dateSource: DateSource;
@@ -60,8 +62,11 @@ export interface UserSettings {
 
 export interface AccountInfo {
   mode: StorageMode;
-  email: string | null;
+  storageLabel: string;
   userId: string;
+  isPersistentStorageGranted: boolean | null;
+  usageBytes: number | null;
+  quotaBytes: number | null;
 }
 
 export interface UploadDraft {
@@ -78,6 +83,7 @@ export interface UploadDraft {
   width: number | null;
   height: number | null;
   contentHash: string | null;
+  validatedMimeType: string | null;
   validationError: string | null;
   uploadStatus?: 'idle' | 'uploading' | 'uploaded' | 'error';
   uploadError?: string | null;

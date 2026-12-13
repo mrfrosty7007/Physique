@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Physique</string>
+    <string name="title_activity_main">Physique</string>
+    <string name="package_name">com.physique.gymtracker</string>
+    <string name="custom_url_scheme">com.physique.gymtracker</string>
+</resources>

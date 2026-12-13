@@ -33,6 +33,7 @@ import {
   readImageDimensions,
   validateImageFile,
 } from '../utils/validation';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 
 interface PhotoUploadModalProps {
   open: boolean;
@@ -77,6 +78,8 @@ export function PhotoUploadModal({
 
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const processQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const dialogRef = useDialogFocus<HTMLDivElement>(open);
   const draftsRef = useRef<UploadDraft[]>([]);
   draftsRef.current = drafts;
 
@@ -107,7 +110,7 @@ export function PhotoUploadModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, isUploading, onClose, clearAllDrafts]);
 
-  const processFiles = useCallback(
+  const processFilesNow = useCallback(
     async (fileList: FileList | File[]) => {
       const files = Array.from(fileList);
       if (files.length === 0) return;
@@ -156,6 +159,7 @@ export function PhotoUploadModal({
         width: null,
         height: null,
         contentHash: null,
+        validatedMimeType: null,
         validationError: null,
         uploadStatus: 'idle',
         uploadError: null,
@@ -169,27 +173,36 @@ export function PhotoUploadModal({
           .filter((h): h is string => Boolean(h))
       );
 
-      await Promise.all(
-        initialDrafts.map(async (draft) => {
+      const queuedHashes = new Set(
+        draftsRef.current.map((draft) => draft.contentHash).filter(Boolean)
+      );
+      for (const hash of existingHashes) queuedHashes.add(hash);
+
+      // Bound memory use: SHA-256 requires a full input buffer, so process one
+      // image at a time instead of allocating buffers for the entire batch.
+      for (const draft of initialDrafts) {
+        try {
           const [validation, exif, contentHash] = await Promise.all([
             validateImageFile(draft.file),
             extractPhotoExifDate(draft.file),
             computeFileFingerprint(draft.file),
           ]);
-
-          const isDuplicateInVault = existingHashes.has(contentHash);
-          const isDuplicateInQueue = draftsRef.current.some(
-            (other) =>
-              other.clientId !== draft.clientId && other.contentHash === contentHash
-          );
-
-          const effectiveError = !validation.valid
+          const isDuplicate = queuedHashes.has(contentHash);
+          queuedHashes.add(contentHash);
+          let effectiveError = !validation.valid
             ? validation.error
-            : isDuplicateInVault
-              ? 'This exact photo is already in your vault.'
-              : isDuplicateInQueue
-                ? 'Duplicate copy already in your upload queue.'
-                : null;
+            : isDuplicate
+              ? existingHashes.has(contentHash)
+                ? 'This exact photo is already in your vault.'
+                : 'Duplicate copy already in your upload queue.'
+              : null;
+          let dimensions = { width: null as number | null, height: null as number | null };
+          if (!effectiveError) {
+            dimensions = await readImageDimensions(draft.file);
+            if (!dimensions.width || !dimensions.height) {
+              effectiveError = 'This file could not be decoded as an image by this browser.';
+            }
+          }
 
           setDrafts((prev) =>
             prev.map((item) => {
@@ -198,40 +211,24 @@ export function PhotoUploadModal({
               return {
                 ...item,
                 contentHash,
+                validatedMimeType: validation.mimeType,
                 validationError: effectiveError,
                 exifStatus: exif.status,
                 exifLabel: exif.label,
-                takenDate: keepManual
-                  ? item.takenDate
-                  : exif.status === 'found'
-                    ? exif.takenDate
-                    : null,
-                takenTime: keepManual
-                  ? item.takenTime
-                  : exif.status === 'found'
-                    ? exif.takenTime
-                    : null,
-                dateSource: keepManual
-                  ? item.dateSource
-                  : exif.status === 'found'
-                    ? 'exif'
-                    : null,
+                takenDate: keepManual ? item.takenDate : exif.status === 'found' ? exif.takenDate : null,
+                takenTime: keepManual ? item.takenTime : exif.status === 'found' ? exif.takenTime : null,
+                dateSource: keepManual ? item.dateSource : exif.status === 'found' ? 'exif' : null,
+                width: dimensions.width,
+                height: dimensions.height,
               };
             })
           );
-
-          if (!effectiveError) {
-            const dimensions = await readImageDimensions(draft.file);
-            setDrafts((prev) =>
-              prev.map((item) =>
-                item.clientId === draft.clientId
-                  ? { ...item, width: dimensions.width, height: dimensions.height }
-                  : item
-              )
-            );
-          }
-        })
-      );
+        } catch (error) {
+          setDrafts((prev) => prev.map((item) => item.clientId === draft.clientId
+            ? { ...item, exifStatus: 'invalid', validationError: error instanceof Error ? `Could not read this file: ${error.message}` : 'Could not read this file.' }
+            : item));
+        }
+      }
 
       if (skippedNames.length > 0) {
         setDuplicateNotice(
@@ -241,6 +238,14 @@ export function PhotoUploadModal({
     },
     [defaultCategory, existingPhotos]
   );
+
+  const processFiles = useCallback((fileList: FileList | File[]) => {
+    const task = processQueueRef.current.then(() => processFilesNow(fileList));
+    processQueueRef.current = task.catch(() => undefined);
+    return task.catch((error) => {
+      setSubmitError(error instanceof Error ? error.message : 'Could not process selected files.');
+    });
+  }, [processFilesNow]);
 
   const removeDraft = (clientId: string) => {
     setDrafts((prev) => {
@@ -320,6 +325,7 @@ export function PhotoUploadModal({
           try {
             await onUploadSingle({
               file: draft.file,
+              validatedMimeType: draft.validatedMimeType ?? undefined,
               takenDate: draft.takenDate!,
               takenTime: draft.takenTime,
               dateSource: draft.dateSource ?? 'manual',
@@ -351,6 +357,7 @@ export function PhotoUploadModal({
       } else {
         const inputs: CreatePhotoInput[] = pendingDrafts.map((d) => ({
           file: d.file,
+          validatedMimeType: d.validatedMimeType ?? undefined,
           takenDate: d.takenDate!,
           takenTime: d.takenTime,
           dateSource: d.dateSource ?? 'manual',
@@ -389,6 +396,8 @@ export function PhotoUploadModal({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-6"
       role="dialog"
       aria-modal="true"
@@ -626,6 +635,7 @@ export function PhotoUploadModal({
                             <img
                               src={draft.previewUrl}
                               alt={draft.file.name}
+                              loading="lazy"
                               className="h-full w-full object-cover"
                             />
                           )}

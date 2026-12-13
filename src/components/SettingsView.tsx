@@ -7,7 +7,6 @@ import {
   Download,
   HardDrive,
   Loader2,
-  LogOut,
   Shield,
   Smartphone,
   Trash2,
@@ -25,6 +24,7 @@ import { exportAllPhotosArchive, type ExportProgress } from '../utils/exportArch
 import { CategoryBadge } from './CategoryBadge';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PhotoThumbnail } from './PhotoThumbnail';
+import { AppUpdateCard } from './AppUpdateCard';
 
 interface SettingsViewProps {
   photos: ProgressPhoto[];
@@ -37,7 +37,6 @@ interface SettingsViewProps {
   onUpdateSettings: (next: UserSettings) => Promise<void>;
   onDeletePhoto: (id: string) => Promise<void>;
   onDeleteAllData: () => Promise<void>;
-  onSignOut?: () => Promise<void>;
 }
 
 export function SettingsView({
@@ -51,7 +50,6 @@ export function SettingsView({
   onUpdateSettings,
   onDeletePhoto,
   onDeleteAllData,
-  onSignOut,
 }: SettingsViewProps) {
   const [savingCategory, setSavingCategory] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -193,6 +191,8 @@ export function SettingsView({
         </div>
       </section>
 
+      <AppUpdateCard />
+
       {/* Default Photo Category */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#111114] p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -239,43 +239,35 @@ export function SettingsView({
         )}
       </section>
 
-      {/* Account & Storage Info */}
+      {/* Local Vault & Storage Info */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#111114] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <HardDrive className="h-4 w-4 text-[#22E58A]" />
             <h2 className="text-base font-semibold text-white">
-              Account & Storage
+              Local Vault & Storage
             </h2>
           </div>
 
-          {accountInfo.mode === 'supabase' && onSignOut && (
-            <button
-              type="button"
-              onClick={() => void onSignOut()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#09090B] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/[0.2] hover:text-white"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out
-            </button>
+          {accountInfo.isPersistentStorageGranted === true && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#22E58A]/30 bg-[#22E58A]/10 px-2.5 py-1 text-[11px] font-medium text-[#22E58A]">
+              <Shield className="h-3 w-3" />
+              Persistent storage active
+            </span>
           )}
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-white/[0.06] bg-[#09090B] p-3.5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              Storage Backend
+              Storage Engine
             </span>
             <p className="mt-1.5 flex items-center gap-1.5 text-sm font-medium text-white">
               <Shield className="h-3.5 w-3.5 text-[#22E58A]" />
-              {accountInfo.mode === 'supabase'
-                ? 'Supabase Private Cloud'
-                : 'Local Browser Vault'}
+              {accountInfo.storageLabel}
             </p>
             <p className="mt-0.5 truncate text-xs text-zinc-500">
-              {accountInfo.mode === 'supabase'
-                ? accountInfo.email ?? 'Authenticated user'
-                : 'IndexedDB on this device'}
+              Offline-ready on this device
             </p>
           </div>
 
@@ -299,26 +291,34 @@ export function SettingsView({
               {formatFileSize(totalStorageBytes)}
             </p>
             <p className="mt-0.5 text-xs text-zinc-500">
-              Private access only
+              {accountInfo.quotaBytes
+                ? `${formatFileSize(accountInfo.quotaBytes)} browser quota`
+                : 'Stored privately on device'}
             </p>
           </div>
         </div>
 
-        {accountInfo.mode === 'local' && (
-          <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#09090B] p-4">
-            <div className="flex items-start gap-2.5">
-              <Database className="mt-0.5 h-4 w-4 shrink-0 text-[#22E58A]" />
-              <div className="text-xs leading-relaxed text-zinc-400">
-                <p className="font-medium text-zinc-200">
-                  Connect Supabase for PostgreSQL & Private Cloud Storage
-                </p>
-                <p className="mt-1">
-                  Run <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">supabase/migrations/001_initial_schema.sql</code> in your Supabase SQL Editor, then set <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">VITE_SUPABASE_URL</code> and <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">VITE_SUPABASE_ANON_KEY</code> in <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">.env</code>.
-                </p>
-              </div>
-            </div>
+        {accountInfo.isPersistentStorageGranted !== true && (
+          <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3.5 text-xs leading-relaxed text-amber-100">
+            {accountInfo.isPersistentStorageGranted === false
+              ? 'Your browser did not grant protection from automatic storage eviction. Export ZIP backups regularly to protect your on-device photos.'
+              : 'This browser cannot confirm protection from automatic storage eviction. Export ZIP backups regularly to protect your on-device photos.'}
           </div>
         )}
+
+        <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#09090B] p-4">
+          <div className="flex items-start gap-2.5">
+            <Database className="mt-0.5 h-4 w-4 shrink-0 text-[#22E58A]" />
+            <div className="text-xs leading-relaxed text-zinc-400">
+              <p className="font-medium text-zinc-200">
+                100% Local & Private Storage
+              </p>
+              <p className="mt-1">
+                All progress photos, EXIF dates, and notes are stored strictly inside this device&apos;s IndexedDB database with zero cloud servers or external uploads. Export a ZIP archive below before clearing browser site data or switching devices.
+              </p>
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Export All Progress Photos */}
