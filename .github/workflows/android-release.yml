@@ -64,7 +64,7 @@ jobs:
           echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
           export APP_VERSION="$VERSION"
           cd android
-          ./gradlew --no-daemon assembleRelease
+          bash ./gradlew --no-daemon assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Physique.apk"
 
       - name: Publish GitHub Release with APK
